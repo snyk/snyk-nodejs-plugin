@@ -11,6 +11,21 @@ import * as baseDebug from 'debug';
 
 const debug = baseDebug('snyk-nodejs-plugin');
 
+// pnpm records every project it installed in the `importers` section of the
+// lockfile. The root project is `.`. Any other key means a multi-package workspace.
+// This reads the lockfile with the same parser the scan uses, so both agree on
+// what the file contains.
+function pnpmLockfileHasWorkspaceImporters(
+  content: string,
+  lockfileVersion: NodeLockfileVersion,
+): boolean {
+  const { importers } = lockFileParser.getPnpmLockfileParser(
+    content,
+    lockfileVersion,
+  );
+  return Object.keys(importers ?? {}).some((key) => key !== '.');
+}
+
 export async function buildDepGraph(
   root: string,
   manifestFilePath: string,
@@ -61,7 +76,12 @@ export async function buildDepGraph(
     case NodeLockfileVersion.PnpmLockV5:
     case NodeLockfileVersion.PnpmLockV6:
     case NodeLockfileVersion.PnpmLockV9:
-      if (fs.existsSync(workspaceFileFullPath)) {
+      // A workspace file alone is often only pnpm configuration. Refuse only
+      // when pnpm also recorded projects other than the root in the lockfile.
+      if (
+        fs.existsSync(workspaceFileFullPath) &&
+        pnpmLockfileHasWorkspaceImporters(lockFileContents, lockfileVersion)
+      ) {
         throw new InvalidUserInputError(
           'Both `pnpm-lock.yaml` and `pnpm-workspace.yaml` were found in ' +
             workspaceRootPath +
